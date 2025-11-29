@@ -1,0 +1,759 @@
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { db } from "@/firebase/firebaseConfig";
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  DocumentData,
+} from "firebase/firestore";
+
+type Difficulty = "easy" | "average" | "hard";
+
+interface Question {
+  id: string;
+  text: string;
+  answers: string[];
+  correctIndex: number;
+}
+
+const difficultyLabels: Record<Difficulty, string> = {
+  easy: "Easy",
+  average: "Average",
+  hard: "Hard",
+};
+
+const difficultyColors: Record<Difficulty, string> = {
+  easy: "#22c55e",
+  average: "#eab308",
+  hard: "#f97316",
+};
+
+function libraryCollectionName(difficulty: Difficulty) {
+  return `questions_library_${difficulty}`;
+}
+
+function activeCollectionName(difficulty: Difficulty) {
+  return `questions_${difficulty}`;
+}
+
+export default function LibraryPage() {
+  const router = useRouter();
+
+  const [selectedDifficulty, setSelectedDifficulty] =
+    useState<Difficulty>("easy");
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [loadingQuestions, setLoadingQuestions] = useState(true);
+
+  const [questionText, setQuestionText] = useState("");
+  const [answers, setAnswers] = useState<string[]>(["", "", "", ""]);
+  const [correctIndex, setCorrectIndex] = useState<number>(0);
+  const [formError, setFormError] = useState("");
+
+  // Guard login
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const loggedIn = localStorage.getItem("azmath_admin_logged_in");
+      if (loggedIn !== "true") {
+        router.push("/");
+      }
+    }
+  }, [router]);
+
+  // Listen to LIBRARY questions per difficulty
+  useEffect(() => {
+    setLoadingQuestions(true);
+    const colRef = collection(db, libraryCollectionName(selectedDifficulty));
+    const q = query(colRef, orderBy("createdAt", "asc"));
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const list: Question[] = snapshot.docs.map((docSnap) => {
+        const data = docSnap.data() as DocumentData;
+        return {
+          id: docSnap.id,
+          text: data.text ?? "",
+          answers: data.answers ?? [],
+          correctIndex: data.correctIndex ?? 0,
+        };
+      });
+      setQuestions(list);
+      setLoadingQuestions(false);
+    });
+
+    return () => unsubscribe();
+  }, [selectedDifficulty]);
+
+  const handleAddLibraryQuestion = async (e: FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+
+    if (!questionText.trim()) {
+      setFormError("Please enter a question.");
+      return;
+    }
+
+    const trimmedAnswers = answers.map((a) => a.trim());
+    if (trimmedAnswers.some((a) => !a)) {
+      setFormError("Please fill in all 4 answers.");
+      return;
+    }
+
+    if (correctIndex < 0 || correctIndex > 3) {
+      setFormError("Please select a valid correct answer.");
+      return;
+    }
+
+    try {
+      const colRef = collection(db, libraryCollectionName(selectedDifficulty));
+      await addDoc(colRef, {
+        text: questionText.trim(),
+        answers: trimmedAnswers,
+        correctIndex,
+        difficulty: selectedDifficulty,
+        createdAt: serverTimestamp(),
+      });
+
+      setQuestionText("");
+      setAnswers(["", "", "", ""]);
+      setCorrectIndex(0);
+    } catch (err) {
+      console.error(err);
+      setFormError("Failed to save library question. Check console.");
+    }
+  };
+
+  const handleSendToActive = async (q: Question) => {
+    const ok = window.confirm(
+      "Send this library question to Active questions for this difficulty?"
+    );
+    if (!ok) return;
+
+    try {
+      const activeColRef = collection(
+        db,
+        activeCollectionName(selectedDifficulty)
+      );
+      await addDoc(activeColRef, {
+        text: q.text,
+        answers: q.answers,
+        correctIndex: q.correctIndex,
+        difficulty: selectedDifficulty,
+        createdAt: serverTimestamp(),
+        fromLibrary: true,
+      });
+      alert("Question sent to Active.");
+    } catch (err) {
+      console.error(err);
+      alert("Failed to send to Active. Check console.");
+    }
+  };
+
+  const handleLogout = () => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("azmath_admin_logged_in");
+    }
+    router.push("/");
+  };
+
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        display: "flex",
+        background: "radial-gradient(circle at top, #020617 0, #000 65%)",
+        color: "#e5e7eb",
+      }}
+    >
+      {/* LEFT NAV */}
+      <aside
+        style={{
+          width: "250px",
+          padding: "20px 16px",
+          borderRight: "1px solid rgba(31,41,55,0.9)",
+          background:
+            "linear-gradient(160deg, rgba(15,23,42,0.98), rgba(15,23,42,0.92))",
+          position: "sticky",
+          top: 0,
+          alignSelf: "flex-start",
+          minHeight: "100vh",
+          boxShadow: "10px 0 30px rgba(0,0,0,0.5)",
+        }}
+      >
+        <div style={{ marginBottom: "24px" }}>
+          <div
+            style={{
+              fontSize: "13px",
+              letterSpacing: "0.08em",
+              color: "#9ca3af",
+            }}
+          >
+            ADMIN PANEL
+          </div>
+          <h2
+            style={{
+              marginTop: "6px",
+              fontSize: "20px",
+              fontWeight: 700,
+              letterSpacing: "0.03em",
+            }}
+          >
+            Azmath Game
+          </h2>
+          <p style={{ fontSize: "12px", color: "#6b7280", marginTop: "4px" }}>
+            Library – reserve questions by difficulty.
+          </p>
+        </div>
+
+        <div style={{ marginBottom: "18px", fontSize: "12px", color: "#9ca3af" }}>
+          DIFFICULTY
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          {(["easy", "average", "hard"] as Difficulty[]).map((d) => {
+            const active = selectedDifficulty === d;
+            return (
+              <button
+                key={d}
+                onClick={() => setSelectedDifficulty(d)}
+                style={{
+                  textAlign: "left",
+                  width: "100%",
+                  padding: "10px 12px",
+                  borderRadius: "12px",
+                  border: active
+                    ? "1px solid #a855f7"
+                    : "1px solid rgba(55,65,81,0.8)",
+                  background: active
+                    ? "linear-gradient(135deg, rgba(168,85,247,0.35), rgba(59,130,246,0.25))"
+                    : "rgba(15,23,42,0.9)",
+                  color: "#e5e7eb",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span>{difficultyLabels[d]}</span>
+                <span
+                  style={{
+                    width: "9px",
+                    height: "9px",
+                    borderRadius: "999px",
+                    background: difficultyColors[d],
+                    boxShadow: active
+                      ? `0 0 0 4px ${difficultyColors[d]}33`
+                      : "none",
+                  }}
+                />
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ marginTop: "28px" }}>
+          <div
+            style={{
+              fontSize: "12px",
+              color: "#9ca3af",
+              marginBottom: "8px",
+            }}
+          >
+            VIEWS
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <Link
+              href="/dashboard"
+              style={{
+                fontSize: "12px",
+                padding: "7px 10px",
+                borderRadius: "999px",
+                border: "1px solid rgba(55,65,81,0.9)",
+                background: "rgba(15,23,42,0.9)",
+                color: "#e5e7eb",
+                textDecoration: "none",
+              }}
+            >
+              ● Active Questions
+            </Link>
+            <Link
+              href="/dashboard/recycle"
+              style={{
+                fontSize: "12px",
+                padding: "7px 10px",
+                borderRadius: "999px",
+                border: "1px solid rgba(55,65,81,0.9)",
+                background: "rgba(15,23,42,0.9)",
+                color: "#e5e7eb",
+                textDecoration: "none",
+              }}
+            >
+              ♻ Recycle Bin
+            </Link>
+            <span
+              style={{
+                fontSize: "12px",
+                padding: "7px 10px",
+                borderRadius: "999px",
+                border: "1px solid #a855f7",
+                background: "rgba(168,85,247,0.12)",
+              }}
+            >
+              📚 Library
+            </span>
+          </div>
+        </div>
+
+        <div style={{ marginTop: "32px" }}>
+          <div
+            style={{
+              fontSize: "12px",
+              color: "#9ca3af",
+              marginBottom: "8px",
+            }}
+          >
+            SESSION
+          </div>
+          <button
+            onClick={handleLogout}
+            style={{
+              width: "100%",
+              padding: "9px 12px",
+              borderRadius: "999px",
+              border: "1px solid rgba(248,113,113,0.6)",
+              background: "rgba(127,29,29,0.3)",
+              color: "#fecaca",
+              fontSize: "13px",
+              cursor: "pointer",
+            }}
+          >
+            Logout
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <main
+        style={{
+          flex: 1,
+          padding: "20px 22px",
+          maxWidth: "1100px",
+          margin: "0 auto",
+        }}
+      >
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "20px",
+          }}
+        >
+          <div>
+            <h1
+              style={{
+                fontSize: "22px",
+                fontWeight: 600,
+                letterSpacing: "0.03em",
+              }}
+            >
+              {difficultyLabels[selectedDifficulty]} · Library
+            </h1>
+            <p
+              style={{
+                fontSize: "13px",
+                color: "#9ca3af",
+                marginTop: "4px",
+              }}
+            >
+              Create reserve questions and send them into Active when needed.
+            </p>
+          </div>
+          <div
+            style={{
+              padding: "8px 12px",
+              borderRadius: "999px",
+              background: "rgba(31,41,55,0.9)",
+              border: "1px solid rgba(55,65,81,0.9)",
+              fontSize: "12px",
+              color: "#9ca3af",
+            }}
+          >
+            Total in library:{" "}
+            <span style={{ color: "#e5e7eb", fontWeight: 600 }}>
+              {questions.length}
+            </span>
+          </div>
+        </header>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1.1fr) minmax(0, 1.1fr)",
+            gap: "18px",
+          }}
+        >
+          {/* Add library question */}
+          <section
+            style={{
+              padding: "16px 16px 18px",
+              borderRadius: "16px",
+              background: "rgba(15,23,42,0.95)",
+              border: "1px solid rgba(55,65,81,0.9)",
+              boxShadow: "0 16px 40px rgba(0,0,0,0.65)",
+            }}
+          >
+            <h2
+              style={{
+                fontSize: "15px",
+                fontWeight: 600,
+                marginBottom: "10px",
+              }}
+            >
+              Create Library Question
+            </h2>
+            <p
+              style={{
+                fontSize: "12px",
+                color: "#6b7280",
+                marginBottom: "12px",
+              }}
+            >
+              Current difficulty:{" "}
+              <span
+                style={{
+                  color: difficultyColors[selectedDifficulty],
+                  fontWeight: 600,
+                }}
+              >
+                {difficultyLabels[selectedDifficulty]}
+              </span>{" "}
+              · Saved into{" "}
+              <span style={{ color: "#a855f7", fontWeight: 600 }}>Library</span>
+            </p>
+
+            <form
+              onSubmit={handleAddLibraryQuestion}
+              style={{ display: "flex", flexDirection: "column", gap: "10px" }}
+            >
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    marginBottom: "4px",
+                    fontSize: "13px",
+                    color: "#d1d5db",
+                  }}
+                >
+                  Question
+                </label>
+                <textarea
+                  value={questionText}
+                  onChange={(e) => setQuestionText(e.target.value)}
+                  rows={3}
+                  placeholder="Enter your question..."
+                  style={{
+                    width: "100%",
+                    padding: "8px 9px",
+                    borderRadius: "10px",
+                    border: "1px solid rgba(55,65,81,0.9)",
+                    backgroundColor: "rgba(15,23,42,0.95)",
+                    color: "#e5e7eb",
+                    fontSize: "13px",
+                    resize: "vertical",
+                  }}
+                />
+              </div>
+
+              {/* Answers */}
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    marginBottom: "6px",
+                    fontSize: "13px",
+                    color: "#d1d5db",
+                  }}
+                >
+                  Answers (A–D)
+                </label>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr",
+                    gap: "6px",
+                  }}
+                >
+                  {["A", "B", "C", "D"].map((label, index) => (
+                    <div
+                      key={index}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "22px",
+                          height: "22px",
+                          borderRadius: "999px",
+                          border: "1px solid rgba(75,85,99,0.9)",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "12px",
+                          color: "#9ca3af",
+                        }}
+                      >
+                        {label}
+                      </span>
+                      <input
+                        type="text"
+                        value={answers[index]}
+                        onChange={(e) => {
+                          const newAnswers = [...answers];
+                          newAnswers[index] = e.target.value;
+                          setAnswers(newAnswers);
+                        }}
+                        placeholder={`Answer ${label}`}
+                        style={{
+                          flex: 1,
+                          padding: "7px 8px",
+                          borderRadius: "9px",
+                          border: "1px solid rgba(55,65,81,0.9)",
+                          backgroundColor: "rgba(15,23,42,0.98)",
+                          color: "#e5e7eb",
+                          fontSize: "13px",
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Correct answer select */}
+              <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+                <label
+                  style={{
+                    fontSize: "13px",
+                    color: "#d1d5db",
+                  }}
+                >
+                  Correct Answer:
+                </label>
+                <select
+                  value={correctIndex}
+                  onChange={(e) => setCorrectIndex(Number(e.target.value))}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(55,65,81,0.9)",
+                    backgroundColor: "rgba(15,23,42,0.98)",
+                    color: "#e5e7eb",
+                    fontSize: "13px",
+                  }}
+                >
+                  <option value={0}>A</option>
+                  <option value={1}>B</option>
+                  <option value={2}>C</option>
+                  <option value={3}>D</option>
+                </select>
+              </div>
+
+              {formError && (
+                <div
+                  style={{
+                    marginTop: "4px",
+                    padding: "6px 8px",
+                    borderRadius: "8px",
+                    background: "rgba(248,113,113,0.12)",
+                    color: "#fecaca",
+                    fontSize: "12px",
+                  }}
+                >
+                  {formError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                style={{
+                  marginTop: "8px",
+                  width: "100%",
+                  padding: "9px 10px",
+                  borderRadius: "999px",
+                  border: "none",
+                  background:
+                    "linear-gradient(135deg,#a855f7,#c4b5fd)",
+                  color: "white",
+                  fontSize: "14px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Save to Library
+              </button>
+            </form>
+          </section>
+
+          {/* Library list */}
+          <section
+            style={{
+              padding: "16px 16px 18px",
+              borderRadius: "16px",
+              background: "rgba(15,23,42,0.94)",
+              border: "1px solid rgba(55,65,81,0.9)",
+              boxShadow: "0 16px 40px rgba(0,0,0,0.6)",
+              maxHeight: "80vh",
+              overflowY: "auto",
+            }}
+          >
+            <h2
+              style={{
+                fontSize: "15px",
+                fontWeight: 600,
+                marginBottom: "10px",
+              }}
+            >
+              Library Questions
+            </h2>
+            {loadingQuestions ? (
+              <p style={{ fontSize: "13px", color: "#9ca3af" }}>Loading…</p>
+            ) : questions.length === 0 ? (
+              <p style={{ fontSize: "13px", color: "#6b7280" }}>
+                No library questions yet for this difficulty.
+              </p>
+            ) : (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                }}
+              >
+                {questions.map((q, index) => (
+                  <div
+                    key={q.id}
+                    style={{
+                      padding: "10px 10px",
+                      borderRadius: "12px",
+                      background: "rgba(17,24,39,0.95)",
+                      border: "1px solid rgba(55,65,81,0.9)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: "6px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "13px",
+                          color: "#9ca3af",
+                        }}
+                      >
+                        Q{index + 1}
+                      </span>
+                      <div style={{ display: "flex", gap: "6px" }}>
+                        <span
+                          style={{
+                            fontSize: "11px",
+                            padding: "3px 8px",
+                            borderRadius: "999px",
+                            background: "rgba(31,41,55,0.9)",
+                            color: "#9ca3af",
+                          }}
+                        >
+                          Correct:{" "}
+                          {["A", "B", "C", "D"][q.correctIndex] ?? "?"}
+                        </span>
+                        <button
+                          onClick={() => handleSendToActive(q)}
+                          style={{
+                            fontSize: "11px",
+                            padding: "3px 8px",
+                            borderRadius: "999px",
+                            border:
+                              "1px solid rgba(56,189,248,0.85)",
+                            background: "rgba(8,47,73,0.9)",
+                            color: "#e0f2fe",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Send to Active
+                        </button>
+                      </div>
+                    </div>
+                    <p
+                      style={{
+                        fontSize: "14px",
+                        fontWeight: 500,
+                        marginBottom: "6px",
+                      }}
+                    >
+                      {q.text}
+                    </p>
+                    <ul
+                      style={{
+                        listStyle: "none",
+                        padding: 0,
+                        margin: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "4px",
+                        fontSize: "13px",
+                      }}
+                    >
+                      {q.answers.map((a, i) => {
+                        const isCorrect = i === q.correctIndex;
+                        return (
+                          <li
+                            key={i}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              padding: "4px 6px",
+                              borderRadius: "8px",
+                              background: isCorrect
+                                ? "rgba(22,163,74,0.18)"
+                                : "transparent",
+                              border: isCorrect
+                                ? "1px solid rgba(34,197,94,0.45)"
+                                : "1px solid transparent",
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: "11px",
+                                color: "#9ca3af",
+                                width: "16px",
+                              }}
+                            >
+                              {["A", "B", "C", "D"][i]}.
+                            </span>
+                            <span>{a}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
