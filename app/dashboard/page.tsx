@@ -29,7 +29,7 @@ interface Question {
   text: string;
   answers: string[];
   correctIndex: number;
-  imageUrl?: string | null;
+  imageUrls?: string[]; // multiple image urls
 }
 
 /* --------------- DIFFICULTY LABELS & COLORS --------------- */
@@ -97,9 +97,9 @@ export default function DashboardPage() {
   const [formError, setFormError] = useState("");
   const [loadingQuestions, setLoadingQuestions] = useState(true);
 
-  // image states
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  // image states (form) – multiple images
+  const [imageFiles, setImageFiles] = useState<File[]>([]);
+  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
   // full-screen image preview for saved questions
@@ -124,12 +124,21 @@ export default function DashboardPage() {
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const list: Question[] = snapshot.docs.map((docSnap) => {
         const data = docSnap.data() as DocumentData;
+
+        // Support both new (imageUrls) and old (imageUrl) formats
+        let imgArray: string[] = [];
+        if (Array.isArray(data.imageUrls)) {
+          imgArray = data.imageUrls.filter((x: unknown) => typeof x === "string");
+        } else if (typeof data.imageUrl === "string" && data.imageUrl.trim()) {
+          imgArray = [data.imageUrl];
+        }
+
         return {
           id: docSnap.id,
           text: data.text ?? "",
           answers: data.answers ?? [],
           correctIndex: data.correctIndex ?? 0,
-          imageUrl: data.imageUrl ?? null,
+          imageUrls: imgArray,
         };
       });
       setQuestions(list);
@@ -139,22 +148,26 @@ export default function DashboardPage() {
     return () => unsubscribe();
   }, [selectedDifficulty]);
 
-  // handle image change
-  const handleImageChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] || null;
-    setImageFile(file);
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setImagePreview(url);
-    } else {
-      setImagePreview(null);
-    }
+  // handle selecting multiple images
+  const handleImagesChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    setImageFiles((prev) => [...prev, ...files]);
+    const newPreviews = files.map((file) => URL.createObjectURL(file));
+    setImagePreviews((prev) => [...prev, ...newPreviews]);
   };
 
-  // clear selected image (before saving)
-  const handleClearSelectedImage = () => {
-    setImageFile(null);
-    setImagePreview(null);
+  // clear selected images (before saving)
+  const handleClearSelectedImages = () => {
+    setImageFiles([]);
+    setImagePreviews([]);
+  };
+
+  // remove single selected image (from form)
+  const handleRemoveImageAtIndex = (index: number) => {
+    setImageFiles((prev) => prev.filter((_, i) => i !== index));
+    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleAddQuestion = async (e: FormEvent) => {
@@ -185,17 +198,20 @@ export default function DashboardPage() {
     try {
       setSaving(true);
 
-      // optional Cloudinary upload
-      let imageUrl: string | null = null;
-      if (imageFile) {
-        try {
-          imageUrl = await uploadToCloudinary(imageFile);
-        } catch (err) {
-          console.error(err);
-          setFormError("Image upload failed. Try again or remove the image.");
-          setSaving(false);
-          return;
+      // optional Cloudinary upload (multiple images)
+      let imageUrls: string[] = [];
+
+      if (imageFiles.length > 0) {
+        const uploaded: string[] = [];
+        for (const f of imageFiles) {
+          try {
+            const url = await uploadToCloudinary(f);
+            uploaded.push(url);
+          } catch (err) {
+            console.error("One image failed to upload", err);
+          }
         }
+        imageUrls = uploaded;
       }
 
       const colRef = collection(db, activeCollectionName(selectedDifficulty));
@@ -204,7 +220,7 @@ export default function DashboardPage() {
         answers: trimmedAnswers,
         correctIndex,
         difficulty: selectedDifficulty,
-        imageUrl: imageUrl || null,
+        imageUrls, // store as array
         createdAt: serverTimestamp(),
       });
 
@@ -212,8 +228,8 @@ export default function DashboardPage() {
       setQuestionText("");
       setAnswers(["", "", "", ""]);
       setCorrectIndex(0);
-      setImageFile(null);
-      setImagePreview(null);
+      setImageFiles([]);
+      setImagePreviews([]);
       setFormError("");
     } catch (err) {
       console.error(err);
@@ -240,7 +256,7 @@ export default function DashboardPage() {
         answers: q.answers,
         correctIndex: q.correctIndex,
         difficulty: selectedDifficulty,
-        imageUrl: q.imageUrl || null,
+        imageUrls: q.imageUrls ?? [],
         createdAt: serverTimestamp(),
         deletedAt: serverTimestamp(),
       });
@@ -257,10 +273,10 @@ export default function DashboardPage() {
     }
   };
 
-  // 🔥 Remove ONLY the image of a question
-  const handleRemoveQuestionImage = async (q: Question) => {
+  // 🔥 Remove ALL images of a question
+  const handleRemoveQuestionImages = async (q: Question) => {
     const ok = window.confirm(
-      "Remove the image for this question? The question text and answers will stay."
+      "Remove all images for this question? The question text and answers will stay."
     );
     if (!ok) return;
 
@@ -270,10 +286,10 @@ export default function DashboardPage() {
         activeCollectionName(selectedDifficulty),
         q.id
       );
-      await updateDoc(activeDocRef, { imageUrl: null });
+      await updateDoc(activeDocRef, { imageUrls: [] });
     } catch (err) {
       console.error(err);
-      alert("Failed to remove image. Check console.");
+      alert("Failed to remove images. Check console.");
     }
   };
 
@@ -297,7 +313,7 @@ export default function DashboardPage() {
           answers: q.answers,
           correctIndex: q.correctIndex,
           difficulty: selectedDifficulty,
-          imageUrl: q.imageUrl || null,
+          imageUrls: q.imageUrls ?? [],
           createdAt: serverTimestamp(),
           deletedAt: serverTimestamp(),
         });
@@ -589,7 +605,7 @@ export default function DashboardPage() {
               >
                 You can create up to <strong>10 questions</strong> for this
                 difficulty. Each question has 4 answers, 1 correct answer, and
-                an optional image.
+                optional images.
               </p>
             </div>
             <div style={{ textAlign: "right" }}>
@@ -711,7 +727,7 @@ export default function DashboardPage() {
                   />
                 </div>
 
-                {/* OPTIONAL IMAGE UPLOAD */}
+                {/* OPTIONAL MULTI IMAGE UPLOAD */}
                 <div>
                   <label
                     style={{
@@ -721,75 +737,125 @@ export default function DashboardPage() {
                       color: "#d1d5db",
                     }}
                   >
-                    Optional Image
+                    Optional Images (multiple)
                   </label>
                   <div
                     style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
+                      border: "1px dashed rgba(75,85,99,0.9)",
+                      borderRadius: "12px",
+                      padding: "10px 10px",
+                      background: "rgba(15,23,42,0.95)",
                     }}
                   >
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImageChange}
-                      style={{
-                        fontSize: "12px",
-                        color: "#e5e7eb",
-                        flex: 1,
-                      }}
-                    />
-                    {imagePreview && (
-                      <button
-                        type="button"
-                        onClick={handleClearSelectedImage}
-                        style={{
-                          fontSize: "11px",
-                          padding: "6px 8px",
-                          borderRadius: "999px",
-                          border: "1px solid rgba(248,113,113,0.7)",
-                          background: "rgba(127,29,29,0.4)",
-                          color: "#fee2e2",
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        Clear Image
-                      </button>
-                    )}
-                  </div>
-
-                  {imagePreview && (
                     <div
                       style={{
-                        marginTop: "8px",
-                        borderRadius: "10px",
-                        overflow: "hidden",
-                        border: "1px solid rgba(55,65,81,0.9)",
-                        maxHeight: "180px",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
                       }}
                     >
-                      <img
-                        src={imagePreview}
-                        alt="Preview"
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={handleImagesChange}
                         style={{
-                          width: "100%",
-                          objectFit: "cover",
-                          display: "block",
+                          fontSize: "12px",
+                          color: "#e5e7eb",
+                          flex: 1,
                         }}
                       />
+                      {imagePreviews.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearSelectedImages}
+                          style={{
+                            fontSize: "11px",
+                            padding: "6px 8px",
+                            borderRadius: "999px",
+                            border: "1px solid rgba(248,113,113,0.7)",
+                            background: "rgba(127,29,29,0.4)",
+                            color: "#fee2e2",
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          Clear All
+                        </button>
+                      )}
                     </div>
-                  )}
-                  <p
-                    style={{
-                      marginTop: "4px",
-                      fontSize: "11px",
-                      color: "#6b7280",
-                    }}
-                  >
-                    You can leave this empty if the question has no image.
-                  </p>
+
+                    {imagePreviews.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: "8px",
+                          display: "grid",
+                          gridTemplateColumns:
+                            "repeat(auto-fill, minmax(80px, 1fr))",
+                          gap: "6px",
+                        }}
+                      >
+                        {imagePreviews.map((src, index) => (
+                          <div
+                            key={index}
+                            style={{
+                              position: "relative",
+                              width: "100%",
+                              paddingBottom: "75%", // 4:3 ratio
+                              borderRadius: "10px",
+                              overflow: "hidden",
+                              border: "1px solid rgba(55,65,81,0.9)",
+                              background: "#020617",
+                            }}
+                          >
+                            <img
+                              src={src}
+                              alt={`Preview ${index + 1}`}
+                              style={{
+                                position: "absolute",
+                                inset: 0,
+                                width: "100%",
+                                height: "100%",
+                                objectFit: "contain",
+                                display: "block",
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveImageAtIndex(index)}
+                              style={{
+                                position: "absolute",
+                                top: "3px",
+                                right: "3px",
+                                width: "18px",
+                                height: "18px",
+                                borderRadius: "999px",
+                                border: "none",
+                                background: "rgba(0,0,0,0.7)",
+                                color: "#f9fafb",
+                                fontSize: "11px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {imagePreviews.length === 0 && (
+                      <p
+                        style={{
+                          marginTop: "6px",
+                          fontSize: "11px",
+                          color: "#6b7280",
+                        }}
+                      >
+                        You can attach multiple images, or leave this empty if
+                        the question has no images.
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {/* Answers */}
@@ -1021,10 +1087,10 @@ export default function DashboardPage() {
                             Correct:{" "}
                             {["A", "B", "C", "D"][q.correctIndex] ?? "?"}
                           </span>
-                          {q.imageUrl && (
+                          {q.imageUrls && q.imageUrls.length > 0 && (
                             <button
                               type="button"
-                              onClick={() => handleRemoveQuestionImage(q)}
+                              onClick={() => handleRemoveQuestionImages(q)}
                               style={{
                                 fontSize: "11px",
                                 padding: "3px 8px",
@@ -1036,7 +1102,7 @@ export default function DashboardPage() {
                                 cursor: "pointer",
                               }}
                             >
-                              Remove Image
+                              Remove Images
                             </button>
                           )}
                           <button
@@ -1057,31 +1123,47 @@ export default function DashboardPage() {
                         </div>
                       </div>
 
-                      {/* Show image if exists */}
-                      {q.imageUrl && (
+                      {/* Show images grid if exists */}
+                      {q.imageUrls && q.imageUrls.length > 0 && (
                         <div
                           style={{
+                            marginTop: "4px",
                             marginBottom: "6px",
-                            borderRadius: "10px",
-                            overflow: "hidden",
-                            border: "1px solid rgba(55,65,81,0.9)",
-                            maxHeight: "180px",
-                            cursor: "zoom-in",
+                            display: "grid",
+                            gridTemplateColumns:
+                              "repeat(auto-fill, minmax(100px, 1fr))",
+                            gap: "6px",
                           }}
-                          onClick={() =>
-                            setPreviewImageUrl(q.imageUrl || null)
-                          }
                         >
-                          <img
-                            src={q.imageUrl || undefined}
-                            alt="Question"
-                            style={{
-                              width: "100%",
-                              objectFit: "cover",
-                              display: "block",
-                              transition: "transform 0.2s ease",
-                            }}
-                          />
+                          {q.imageUrls.map((url, i) => (
+                            <div
+                              key={i}
+                              style={{
+                                position: "relative",
+                                width: "100%",
+                                paddingBottom: "75%", // 4:3 ratio
+                                borderRadius: "10px",
+                                overflow: "hidden",
+                                border: "1px solid rgba(55,65,81,0.9)",
+                                cursor: "zoom-in",
+                                background: "#020617",
+                              }}
+                              onClick={() => setPreviewImageUrl(url)}
+                            >
+                              <img
+                                src={url}
+                                alt={`Image ${i + 1}`}
+                                style={{
+                                  position: "absolute",
+                                  inset: 0,
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "contain",
+                                  display: "block",
+                                }}
+                              />
+                            </div>
+                          ))}
                         </div>
                       )}
 

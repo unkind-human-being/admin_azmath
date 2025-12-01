@@ -12,6 +12,8 @@ import {
   query,
   serverTimestamp,
   DocumentData,
+  deleteDoc,
+  doc,
 } from "firebase/firestore";
 
 type Difficulty = "easy" | "average" | "hard";
@@ -44,9 +46,9 @@ function activeCollectionName(difficulty: Difficulty) {
   return `questions_${difficulty}`;
 }
 
-/* ------------ Cloudinary CONFIG (hard-coded like your other page) ------------ */
-const CLOUD_NAME = "dxo9ga32o"; // <-- your cloud name
-const UPLOAD_PRESET = "budget_upload"; // <-- your upload preset
+/* ------------ Cloudinary CONFIG ------------ */
+const CLOUD_NAME = "dxo9ga32o";
+const UPLOAD_PRESET = "budget_upload";
 
 async function uploadToCloudinary(file: File) {
   const form = new FormData();
@@ -277,6 +279,26 @@ export default function LibraryPage() {
     } catch (err) {
       console.error(err);
       alert("Failed to send to Active. Check console.");
+    }
+  };
+
+  // 🔥 Permanently delete a library question
+  const handleDeleteLibraryQuestion = async (q: Question) => {
+    const ok = window.confirm(
+      "Delete this library question permanently? It will not go to Recycle Bin."
+    );
+    if (!ok) return;
+
+    try {
+      const libDocRef = doc(
+        db,
+        libraryCollectionName(selectedDifficulty),
+        q.id
+      );
+      await deleteDoc(libDocRef);
+    } catch (err) {
+      console.error(err);
+      alert("Failed to delete from Library. Check console.");
     }
   };
 
@@ -870,7 +892,7 @@ export default function LibraryPage() {
                           marginTop: "8px",
                           display: "grid",
                           gridTemplateColumns:
-                            "repeat(auto-fill, minmax(60px, 1fr))",
+                            "repeat(auto-fill, minmax(80px, 1fr))",
                           gap: "6px",
                         }}
                       >
@@ -880,10 +902,11 @@ export default function LibraryPage() {
                             style={{
                               position: "relative",
                               width: "100%",
-                              paddingBottom: "100%",
+                              paddingBottom: "75%", // 4:3 ratio
                               borderRadius: "10px",
                               overflow: "hidden",
                               border: "1px solid rgba(55,65,81,0.9)",
+                              background: "#020617",
                             }}
                           >
                             <img
@@ -894,7 +917,7 @@ export default function LibraryPage() {
                                 inset: 0,
                                 width: "100%",
                                 height: "100%",
-                                objectFit: "cover",
+                                objectFit: "contain",
                                 display: "block",
                               }}
                             />
@@ -1067,7 +1090,13 @@ export default function LibraryPage() {
                         >
                           Q{index + 1}
                         </span>
-                        <div style={{ display: "flex", gap: "6px" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            gap: "6px",
+                            alignItems: "center",
+                          }}
+                        >
                           <span
                             style={{
                               fontSize: "11px",
@@ -1094,6 +1123,21 @@ export default function LibraryPage() {
                           >
                             Send to Active
                           </button>
+                          <button
+                            onClick={() => handleDeleteLibraryQuestion(q)}
+                            style={{
+                              fontSize: "11px",
+                              padding: "3px 8px",
+                              borderRadius: "999px",
+                              border: "1px solid rgba(248,113,113,0.7)",
+                              background:
+                                "linear-gradient(135deg,rgba(127,29,29,0.8),rgba(185,28,28,0.7))",
+                              color: "#fee2e2",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Delete
+                          </button>
                         </div>
                       </div>
 
@@ -1118,10 +1162,10 @@ export default function LibraryPage() {
                         {q.imageUrls && q.imageUrls.length > 0 && (
                           <div
                             style={{
-                              marginTop: "2px",
+                              marginTop: "4px",
                               display: "grid",
                               gridTemplateColumns:
-                                "repeat(auto-fill, minmax(60px, 1fr))",
+                                "repeat(auto-fill, minmax(100px, 1fr))",
                               gap: "6px",
                             }}
                           >
@@ -1131,11 +1175,12 @@ export default function LibraryPage() {
                                 style={{
                                   position: "relative",
                                   width: "100%",
-                                  paddingBottom: "100%",
+                                  paddingBottom: "75%", // 4:3 ratio
                                   borderRadius: "10px",
                                   overflow: "hidden",
                                   border: "1px solid rgba(55,65,81,0.9)",
                                   cursor: "zoom-in",
+                                  background: "#020617",
                                 }}
                                 onClick={() => setPreviewImageUrl(url)}
                               >
@@ -1147,7 +1192,7 @@ export default function LibraryPage() {
                                     inset: 0,
                                     width: "100%",
                                     height: "100%",
-                                    objectFit: "cover",
+                                    objectFit: "contain",
                                     display: "block",
                                   }}
                                 />
