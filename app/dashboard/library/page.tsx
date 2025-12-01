@@ -47,8 +47,8 @@ function activeCollectionName(difficulty: Difficulty) {
 }
 
 /* ------------ Cloudinary CONFIG ------------ */
-const CLOUD_NAME = "dxo9ga32o";
-const UPLOAD_PRESET = "budget_upload";
+const CLOUD_NAME = "dmoara1ht";
+const UPLOAD_PRESET = "azmath";
 
 async function uploadToCloudinary(file: File) {
   const form = new FormData();
