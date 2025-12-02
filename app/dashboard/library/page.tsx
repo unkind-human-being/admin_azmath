@@ -71,6 +71,12 @@ async function uploadToCloudinary(file: File) {
   return res.json(); // contains secure_url
 }
 
+// transform Cloudinary URL to serve as WEBP + compressed
+function toWebP(url: string): string {
+  if (!url.includes("/upload/")) return url;
+  return url.replace("/upload/", "/upload/f_webp,q_auto/");
+}
+
 /* ------------ MATH SYMBOL MINI KEYBOARD ------------ */
 const MATH_SYMBOLS: string[] = [
   "+",
@@ -115,6 +121,64 @@ type ActiveTarget =
   | { kind: "answer"; index: number }
   | null;
 
+/* ------------ SHAPES PICKER ------------ */
+
+interface ShapeOption {
+  id: string;
+  name: string; // label shown to user
+  file: string; // file name inside public/shapes
+}
+
+const RAW_SHAPES: ShapeOption[] = [
+  { id: "circle", name: "Circle", file: "circle.jpg" },
+  { id: "decagon", name: "Decagon", file: "decagon.jpg" },
+  {
+    id: "equilateral-triangle",
+    name: "Equilateral Triangle",
+    file: "equilateral triangle.jpg",
+  },
+  { id: "heptagon", name: "Heptagon", file: "heptagon.jpg" },
+  { id: "hexagon", name: "Hexagon", file: "hexagon.jpg" },
+  { id: "kite", name: "Kite", file: "kite.jpg" },
+  { id: "nonagon", name: "Nonagon", file: "nonagon.jpg" },
+  {
+    id: "obtuse-triangle",
+    name: "Obtuse Triangle",
+    file: "obtuse triangle.jpg",
+  },
+  { id: "octagon", name: "Octagon", file: "octagon.jpg" },
+  { id: "oval", name: "Oval", file: "oval.jpg" },
+  { id: "pentagon", name: "Pentagon", file: "pentagon.jpg" },
+  { id: "rectangle", name: "Rectangle", file: "rectangle.jpg" },
+  { id: "rhombus", name: "Rhombus", file: "rhombus.jpg" },
+  {
+    id: "right-angled-triangle",
+    name: "Right Angled Triangle",
+    file: "right angled triangle.jpg",
+  },
+  {
+    id: "scale-triangle",
+    name: "Scalene Triangle",
+    file: "scale triangle.jpg",
+  },
+  {
+    id: "semicircle",
+    name: "Semicircle",
+    file: "semicircle.jpg",
+  },
+  { id: "square", name: "Square", file: "square.jpg" },
+];
+
+// alphabetically sorted for better UX
+const SHAPES: ShapeOption[] = [...RAW_SHAPES].sort((a, b) =>
+  a.name.localeCompare(b.name)
+);
+
+function shapeSrc(file: string): string {
+  // encode spaces and special characters
+  return `/shapes/${encodeURIComponent(file)}`;
+}
+
 export default function LibraryPage() {
   const router = useRouter();
 
@@ -141,6 +205,10 @@ export default function LibraryPage() {
   const [activeTarget, setActiveTarget] = useState<ActiveTarget>({
     kind: "question",
   });
+
+  // shapes picker state
+  const [showShapesPicker, setShowShapesPicker] = useState(false);
+  const [shapeSearch, setShapeSearch] = useState("");
 
   // Guard login
   useEffect(() => {
@@ -192,6 +260,35 @@ export default function LibraryPage() {
     setImagePreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
+  // add a shape image as "attached image" (optional)
+  const handleAddShapeImage = async (shape: ShapeOption) => {
+    try {
+      const src = shapeSrc(shape.file);
+      const res = await fetch(src);
+      if (!res.ok) {
+        console.error("Failed to fetch shape image", src);
+        alert("Unable to load this shape image. Check console.");
+        return;
+      }
+
+      const blob = await res.blob();
+      const file = new File([blob], shape.file, {
+        type: blob.type || "image/jpeg",
+      });
+
+      setImageFiles((prev) => [...prev, file]);
+      const previewUrl = URL.createObjectURL(blob);
+      setImagePreviews((prev) => [...prev, previewUrl]);
+
+      // close picker after selecting (user can reopen for more)
+      setShowShapesPicker(false);
+      setShapeSearch("");
+    } catch (err) {
+      console.error(err);
+      alert("Something went wrong while adding the shape image.");
+    }
+  };
+
   const handleAddLibraryQuestion = async (e: FormEvent) => {
     e.preventDefault();
     setFormError("");
@@ -224,7 +321,8 @@ export default function LibraryPage() {
         for (const file of imageFiles) {
           const result = await uploadToCloudinary(file);
           if (result?.secure_url) {
-            uploaded.push(result.secure_url);
+            const webpUrl = toWebP(result.secure_url);
+            uploaded.push(webpUrl);
           }
         }
 
@@ -326,6 +424,10 @@ export default function LibraryPage() {
     }
   };
 
+  const filteredShapes = SHAPES.filter((shape) =>
+    shape.name.toLowerCase().includes(shapeSearch.toLowerCase())
+  );
+
   return (
     <>
       {/* FULLSCREEN IMAGE PREVIEW */}
@@ -339,7 +441,7 @@ export default function LibraryPage() {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            zIndex: 50,
+            zIndex: 60,
             cursor: "zoom-out",
           }}
         >
@@ -354,6 +456,193 @@ export default function LibraryPage() {
               boxShadow: "0 25px 60px rgba(0,0,0,0.9)",
             }}
           />
+        </div>
+      )}
+
+      {/* SHAPES PICKER MODAL */}
+      {showShapesPicker && (
+        <div
+          onClick={() => setShowShapesPicker(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15,23,42,0.88)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 40,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: "520px",
+              maxHeight: "75vh",
+              background: "rgba(15,23,42,0.98)",
+              borderRadius: "18px",
+              border: "1px solid rgba(55,65,81,0.9)",
+              boxShadow: "0 25px 60px rgba(0,0,0,0.9)",
+              padding: "14px 16px 16px",
+              display: "flex",
+              flexDirection: "column",
+              gap: "10px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "4px",
+              }}
+            >
+              <div>
+                <div
+                  style={{
+                    fontSize: "11px",
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                    color: "#9ca3af",
+                  }}
+                >
+                  Shape Library
+                </div>
+                <div
+                  style={{
+                    fontSize: "14px",
+                    fontWeight: 600,
+                    marginTop: "2px",
+                  }}
+                >
+                  Insert Basic Shapes (optional)
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShapesPicker(false)}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "#9ca3af",
+                  fontSize: "18px",
+                  cursor: "pointer",
+                  lineHeight: 1,
+                }}
+              >
+                ×
+              </button>
+            </div>
+
+            <p
+              style={{
+                fontSize: "11px",
+                color: "#6b7280",
+                marginBottom: "4px",
+              }}
+            >
+              Click a shape to attach its picture to this question. Shapes are
+              sorted A–Z for easy scanning. You can also search by name.
+            </p>
+
+            <div style={{ marginBottom: "6px" }}>
+              <input
+                type="text"
+                value={shapeSearch}
+                onChange={(e) => setShapeSearch(e.target.value)}
+                placeholder="Search shape (e.g. triangle, square, oval)…"
+                style={{
+                  width: "100%",
+                  padding: "7px 9px",
+                  borderRadius: "999px",
+                  border: "1px solid rgba(55,65,81,0.9)",
+                  backgroundColor: "rgba(15,23,42,0.98)",
+                  color: "#e5e7eb",
+                  fontSize: "12px",
+                }}
+              />
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                overflowY: "auto",
+                paddingRight: "2px",
+              }}
+            >
+              {filteredShapes.length === 0 ? (
+                <p
+                  style={{
+                    fontSize: "12px",
+                    color: "#6b7280",
+                    marginTop: "8px",
+                  }}
+                >
+                  No shapes found. Try a different keyword.
+                </p>
+              ) : (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns:
+                      "repeat(auto-fill, minmax(110px, 1fr))",
+                    gap: "8px",
+                  }}
+                >
+                  {filteredShapes.map((shape) => (
+                    <button
+                      key={shape.id}
+                      type="button"
+                      onClick={() => handleAddShapeImage(shape)}
+                      style={{
+                        borderRadius: "10px",
+                        border: "1px solid rgba(55,65,81,0.9)",
+                        background: "rgba(17,24,39,0.98)",
+                        padding: "6px 6px 7px",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "4px",
+                        cursor: "pointer",
+                        textAlign: "left",
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: "100%",
+                          paddingBottom: "70%", // ~square thumbnail
+                          borderRadius: "8px",
+                          overflow: "hidden",
+                          background: "#020617",
+                          border: "1px solid rgba(31,41,55,0.9)",
+                        }}
+                      >
+                        <img
+                          src={shapeSrc(shape.file)}
+                          alt={shape.name}
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "contain",
+                            display: "block",
+                          }}
+                        />
+                      </div>
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          color: "#e5e7eb",
+                          fontWeight: 500,
+                          marginTop: "1px",
+                        }}
+                      >
+                        {shape.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -859,18 +1148,46 @@ export default function LibraryPage() {
                   </div>
                 </div>
 
-                {/* Image upload area */}
+                {/* Image upload area + shapes shortcut */}
                 <div>
-                  <label
+                  <div
                     style={{
-                      display: "block",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
                       marginBottom: "6px",
-                      fontSize: "13px",
-                      color: "#d1d5db",
                     }}
                   >
-                    Attach Images (optional · unlimited)
-                  </label>
+                    <label
+                      style={{
+                        display: "block",
+                        fontSize: "13px",
+                        color: "#d1d5db",
+                      }}
+                    >
+                      Attach Images (optional · unlimited)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowShapesPicker(true)}
+                      style={{
+                        padding: "4px 10px",
+                        borderRadius: "999px",
+                        border: "1px solid rgba(96,165,250,0.9)",
+                        background: "rgba(15,23,42,0.95)",
+                        color: "#dbeafe",
+                        fontSize: "11px",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "4px",
+                      }}
+                    >
+                      <span>🔍</span>
+                      <span>Shapes</span>
+                    </button>
+                  </div>
+
                   <div
                     style={{
                       border: "1px dashed rgba(75,85,99,0.9)",
@@ -952,8 +1269,9 @@ export default function LibraryPage() {
                           color: "#6b7280",
                         }}
                       >
-                        You can attach as many images as you want for this
-                        question.
+                        You can upload your own images or click{" "}
+                        <span style={{ color: "#dbeafe" }}>Shapes</span> to
+                        quickly attach basic shape pictures.
                       </p>
                     )}
                   </div>
